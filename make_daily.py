@@ -8,14 +8,15 @@ from zoneinfo import ZoneInfo
 
 ET = ZoneInfo('America/New_York')
 KEY = os.environ.get('FINNHUB_KEY', '')
+NQ = {'User-Agent': 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124 Safari/537.36', 'Accept': 'application/json, text/plain, */*', 'Accept-Language': 'en-US,en;q=0.9', 'Origin': 'https://www.nasdaq.com', 'Referer': 'https://www.nasdaq.com/'}
 UA = {'User-Agent': 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124 Safari/537.36'}
 ROUNDS, MIN_CAP, MIN_PX = 4, 2e9, 5
 OUT = os.path.dirname(os.path.abspath(__file__))
 
-def get(url, tries=2):
+def get(url, tries=2, hdr=None):
     for i in range(tries):
         try:
-            with urllib.request.urlopen(urllib.request.Request(url, headers=UA), timeout=12) as r:
+            with urllib.request.urlopen(urllib.request.Request(url, headers=hdr or UA), timeout=12) as r:
                 return json.loads(r.read().decode())
         except Exception as e:
             err = e; time.sleep(2)
@@ -32,6 +33,15 @@ def movers():
                 break
             except Exception as e:
                 print('screener', scr, host, 'failed:', e, file=sys.stderr)
+    if not out:
+        try:
+            rows = get('https://api.nasdaq.com/api/screener/stocks?tableonly=true&limit=10000&download=true', hdr=NQ)['data']['rows']
+            num = lambda v: float(re.sub(r'[^0-9.\-]', '', v or '') or 0)
+            for r in rows:
+                out[r['symbol'].strip()] = {'symbol': r['symbol'].strip(), 'shortName': r.get('name', ''), 'quoteType': 'EQUITY', 'src': 'nq',
+                    'marketCap': num(r.get('marketCap')), 'regularMarketPrice': num(r.get('lastsale')), 'regularMarketChangePercent': num(r.get('pctchange'))}
+        except Exception as e:
+            print('nasdaq screener failed:', e, file=sys.stderr)
     print('screener quotes:', len(out), file=sys.stderr)
     qs = [q for q in out.values()
           if q.get('quoteType') == 'EQUITY' and (q.get('marketCap') or 0) >= MIN_CAP
@@ -60,7 +70,31 @@ def redact(text, terms):
     text = re.sub(r'\$█████', '█████', text)
     return re.sub(r'(█████\s*){2,}', '█████ ', text).strip()
 
+def nasdaq_bars(sym):
+    d = get(f'https://api.nasdaq.com/api/quote/{urllib.parse.quote(sym)}/chart?assetclass=stocks', hdr=NQ)['data']['chart']
+    pts = [(datetime.fromtimestamp(p['x'] / 1000, timezone.utc).replace(tzinfo=None), float(p['y'])) for p in d if p.get('y') is not None]
+    if not pts: return None, [], {}
+    last = pts[-1][0].date(); buckets = {}
+    for t, y in pts:
+        if t.date() != last: continue
+        k = t.replace(minute=t.minute - t.minute % 5, second=0, microsecond=0); buckets.setdefault(k, []).append(y)
+    bars = []
+    for k in sorted(buckets):
+        v = buckets[k]; c = v[-1]; dec = 4 if c < 20 else 2
+        o = bars[-1][4] if bars else v[0]
+        bars.append([k.strftime('%Y-%m-%d %H:%M'), round(o, dec), round(max(v + [o]), dec), round(min(v + [o]), dec), round(c, dec), 0])
+    return last, bars, {}
+
+YH = {'ok': True}
 def session_bars(sym):
+    if YH['ok']:
+        try:
+            return yahoo_bars(sym)
+        except Exception as e:
+            print('yahoo chart failed, using nasdaq:', e, file=sys.stderr); YH['ok'] = False
+    return nasdaq_bars(sym)
+
+def yahoo_bars(sym):
     d = get(f'https://query1.finance.yahoo.com/v8/finance/chart/{urllib.parse.quote(sym)}?interval=5m&range=5d&includePrePost=true')
     r = d['chart']['result'][0]; ts = r.get('timestamp') or []; q = r['indicators']['quote'][0]
     meta = r['meta']; last = datetime.fromtimestamp(meta['regularMarketTime'], ET).date()
