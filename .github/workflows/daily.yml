@@ -14,7 +14,8 @@ jobs:
         with: { python-version: '3.12' }
       - name: Build daily.json
         env: { FINNHUB_KEY: '${{ secrets.FINNHUB_KEY }}' }
-        run: python make_daily.py
+        run: python -u make_daily.py
+        timeout-minutes: 15
       - name: Publish
         run: |
           git config user.name "hindsight-bot"

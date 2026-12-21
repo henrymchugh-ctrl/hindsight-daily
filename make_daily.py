@@ -12,13 +12,13 @@ UA = {'User-Agent': 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit
 ROUNDS, MIN_CAP, MIN_PX = 4, 2e9, 5
 OUT = os.path.dirname(os.path.abspath(__file__))
 
-def get(url, tries=3):
+def get(url, tries=2):
     for i in range(tries):
         try:
-            with urllib.request.urlopen(urllib.request.Request(url, headers=UA), timeout=25) as r:
+            with urllib.request.urlopen(urllib.request.Request(url, headers=UA), timeout=12) as r:
                 return json.loads(r.read().decode())
         except Exception as e:
-            err = e; time.sleep(2 + i * 3)
+            err = e; time.sleep(2)
     raise err
 
 def movers():
@@ -32,6 +32,7 @@ def movers():
                 break
             except Exception as e:
                 print('screener', scr, host, 'failed:', e, file=sys.stderr)
+    print('screener quotes:', len(out), file=sys.stderr)
     qs = [q for q in out.values()
           if q.get('quoteType') == 'EQUITY' and (q.get('marketCap') or 0) >= MIN_CAP
           and (q.get('regularMarketPrice') or 0) >= MIN_PX and '.' not in q['symbol'] and '-' not in q['symbol']]
@@ -94,7 +95,9 @@ def main():
     hist_p = os.path.join(OUT, 'history.json')
     hist = json.load(open(hist_p)) if os.path.exists(hist_p) else {}
     rounds, day, ups, downs = [], None, 0, 0
-    for q in movers()[:40]:
+    t0 = time.time()
+    for q in movers()[:30]:
+        if time.time() - t0 > 600: break
         if len(rounds) >= ROUNDS: break
         sym = q['symbol']; chg = (q.get('regularMarketChangePercent') or 0) / 100
         if abs(chg) < 0.03: break
