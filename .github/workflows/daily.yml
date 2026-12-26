@@ -1,7 +1,6 @@
 name: Make today's Daily
 on:
-  schedule:
-    - cron: '30 10 * * 2-6'   # 4:30am Central (5:30am during daylight time), Tue–Sat, after each weekday session
+  # Schedule is off: Yahoo and Nasdaq block GitHub, and the free data plans don't allow showing prices in a public game.
   workflow_dispatch: {}
 permissions:
   contents: write
